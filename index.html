@@ -44,8 +44,8 @@
     <thead><tr><th></th><th>date</th><th class="num">normal high</th><th class="num">sunset</th></tr></thead>
     <tbody>
       <tr><td>today</td><td id="d-today"></td><td class="num" id="v-today-t"></td><td class="num" id="v-today-s"></td></tr>
-      <tr><td>twin, temperature</td><td id="t-twin"></td><td class="num" id="t-gap"></td><td class="num na">&ndash;</td></tr>
-      <tr><td>twin, sunset</td><td id="s-twin"></td><td class="num na">&ndash;</td><td class="num" id="s-gap"></td></tr>
+      <tr><td>twin, temperature</td><td id="t-twin"></td><td class="num" id="t-gap"></td><td class="num" id="t-sun"></td></tr>
+      <tr><td>twin, sunset</td><td id="s-twin"></td><td class="num" id="s-temp"></td><td class="num" id="s-gap"></td></tr>
     </tbody>
   </table>
 
@@ -267,6 +267,8 @@ function render(start) {
   $("s-twin").textContent = fmtLong(s.date);
   $("s-gap").textContent = fmtClock(s.value);
   $("v-today-s").textContent = fmtClock(s.v0);
+  $("t-sun").textContent = fmtClock(sunF(t.date));
+  $("s-temp").textContent = `${highF(s.date).toFixed(1)} °C`;
 }
 
 let resizeTimer;
