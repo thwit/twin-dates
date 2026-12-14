@@ -173,22 +173,23 @@ const fmtClock = m => { const r = Math.round(m); return `${String(Math.floor(r /
 // ---- twin search ----
 // "Roughly the same" = within tol. The value first has to move clearly away from the start
 // value (beyond tol), then the twin is the closest date once it comes back within tol.
-function findTwin(f, start, tol) {
-  const v0 = f(start);
+// dir = -1 searches backwards in time instead (the "previous twin").
+function findTwin(f, start, tol, dir = 1) {
+  const v0 = f(start), at = n => addDays(start, n * dir);
   let n = 1, side = 0;
   for (; n <= 800 && !side; n++) {
-    const v = f(addDays(start, n));
+    const v = f(at(n));
     if (Math.abs(v - v0) > tol) side = Math.sign(v - v0);
   }
   for (; n <= 1200; n++) {
-    let v = f(addDays(start, n));
+    let v = f(at(n));
     if (side * (v - v0) <= tol) {
       // in the band (or jumped past it): walk on while it keeps getting closer
-      let best = { date: addDays(start, n), value: v, v0 };
+      let best = { date: at(n), value: v, v0 };
       for (let k = n + 1; k <= n + 60; k++) {
-        v = f(addDays(start, k));
+        v = f(at(k));
         if (Math.abs(v - v0) >= Math.abs(best.value - v0)) break;
-        best = { date: addDays(start, k), value: v, v0 };
+        best = { date: at(k), value: v, v0 };
       }
       return best;
     }
@@ -225,7 +226,8 @@ function drawChart(svg, cfg, start) {
   svg.replaceChildren();
   const tip = svg.parentElement.querySelector(".tip");
 
-  const from = addDays(start, -20), days = 760;
+  // fixed window around today, independent of the chosen starting date
+  const from = addDays(todayCph(), -30), days = 30 + 365 + 30;
   const pts = [];
   for (let i = 0; i <= days; i++) { const d = addDays(from, i); pts.push([d, cfg.f(d)]); }
   let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
@@ -259,20 +261,27 @@ function drawChart(svg, cfg, start) {
   });
   el(svg, "path", { class: "series", d: path });
 
-  // a date and its twin: dashed link at the shared value, two dots, labels
+  const inside = dd => dd >= from && dd <= addDays(from, days);
+
+  // a date and its twin: dashed link at the shared value, two dots, labels.
+  // If the twin falls past the right edge, show the previous twin (searching backwards) instead.
   function pair(g, date, dotClass, labels) {
     g.replaceChildren();
-    const t = findTwin(cfg.f, date, cfg.tol);
-    const xa = x(date), xb = Math.min(x(t.date), W - m.r), ya = y(t.v0), yb = y(t.value);
-    el(g, "line", { class: "link", x1: xa, x2: xb, y1: ya, y2: ya });
-    if (x(t.date) <= W - m.r) el(g, "circle", { class: dotClass, cx: xb, cy: yb, r: 5 });
-    el(g, "circle", { class: dotClass, cx: xa, cy: ya, r: 5 });
+    let t = findTwin(cfg.f, date, cfg.tol);
+    t.prev = false;
+    if (!inside(t.date)) { const p = findTwin(cfg.f, date, cfg.tol, -1); if (p && inside(p.date)) { t = p; t.prev = true; } }
+    const showA = inside(date), showB = inside(t.date);
+    const xa = x(date), xb = x(t.date), ya = y(t.v0), yb = y(t.value);
+    if (showA && showB) el(g, "line", { class: "link", x1: xa, x2: xb, y1: ya, y2: ya });
+    if (showB) el(g, "circle", { class: dotClass, cx: xb, cy: yb, r: 5 });
+    if (showA) el(g, "circle", { class: dotClass, cx: xa, cy: ya, r: 5 });
     if (labels) {
+      const anchor = px => px < m.l + 40 ? "start" : px > W - m.r - 50 ? "end" : "middle";
       const above = ya > m.t + 30 ? -10 : 18;
-      el(g, "text", { class: "lbl strong", x: xa, y: ya + above, "text-anchor": xa < m.l + 40 ? "start" : "middle" }, labels[0]);
-      const crowded = Math.abs(xb - xa) < 55, flip = crowded ? above < 0 : !(yb > m.t + 30);
-      if (x(t.date) <= W - m.r)
-        el(g, "text", { class: "lbl strong", x: xb, y: yb + (flip ? 18 : -10), "text-anchor": xb > W - m.r - 50 ? "end" : "middle" }, labels[1]);
+      if (showA) el(g, "text", { class: "lbl strong", x: xa, y: ya + above, "text-anchor": anchor(xa) }, labels[0]);
+      const crowded = showA && Math.abs(xb - xa) < 55, flip = crowded ? above < 0 : !(yb > m.t + 30);
+      if (showB) el(g, "text", { class: "lbl strong", x: xb, y: yb + (flip ? 18 : -10), "text-anchor": anchor(xb) },
+                    t.prev ? "previous twin" : labels[1]);
     }
     return t;
   }
@@ -292,8 +301,8 @@ function drawChart(svg, cfg, start) {
     hov.style.display = "";
     cross.setAttribute("x1", x(date)); cross.setAttribute("x2", x(date));
     const t = pair(hovPair, date, "hdot");
-    const days = Math.round((t.date - date) / DAY);
-    tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(t.v0)}<br>twin <b>${fmtShort(t.date)}</b> · ${cfg.fmt(t.value)}<br><span style="color:var(--muted)">${days} days later</span>`;
+    const gap = Math.round((t.date - date) / DAY);
+    tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(t.v0)}<br>${t.prev ? "previous twin" : "twin"} <b>${fmtShort(t.date)}</b> · ${cfg.fmt(t.value)}<br><span style="color:var(--muted)">${Math.abs(gap)} days ${gap < 0 ? "earlier" : "later"}</span>`;
     tip.style.display = "block";
     tip.style.top = y(t.v0) < H / 2 ? `${(H * 0.55) / H * r.height + 24}px` : "";
     const left = x(date) / W * r.width;
