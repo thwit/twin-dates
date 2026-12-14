@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twin dates · Copenhagen</title>
+<style>
+  :root {
+    --bg: #f6f3ee; --ink: #1d1d1f; --muted: #6b6760; --line: #ddd6cb;
+    --warm: #c2562b; --cool: #2b6cb0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16161a; --ink: #ece9e4; --muted: #9a958d; --line: #2e2d33;
+            --warm: #f08a5d; --cool: #6fa8f0; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.5 Georgia, "Iowan Old Style", "Times New Roman", serif;
+    display: flex; justify-content: center; padding: 3rem 1.25rem;
+  }
+  main { max-width: 46rem; width: 100%; }
+  h1 { font-weight: normal; font-size: 2.2rem; margin: 0 0 .25rem; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 0 0 2rem; }
+  label { color: var(--muted); font-size: .95rem; }
+  input[type=date] {
+    font: inherit; color: var(--ink); background: transparent;
+    border: 1px solid var(--line); border-radius: 6px; padding: .3rem .5rem; margin-left: .4rem;
+  }
+  button {
+    font: inherit; font-size: .9rem; color: var(--muted); background: none;
+    border: none; text-decoration: underline; cursor: pointer; margin-left: .4rem;
+  }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: 1.25rem; margin-top: 1.75rem; }
+  .card { border-top: 3px solid var(--accent); padding-top: 1rem; }
+  .card.temp { --accent: var(--warm); }
+  .card.sun  { --accent: var(--cool); }
+  .kicker { font: 600 .75rem/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+  .twin { font-size: 2.1rem; line-height: 1.15; margin: .5rem 0 .25rem; }
+  .gap { color: var(--muted); margin: 0 0 1rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  td { padding: .3rem 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  footer { margin-top: 3rem; color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+  footer p { margin: .4rem 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Twin dates</h1>
+  <p class="sub">Copenhagen. The next day that feels the same as this one, by temperature and by sunset.</p>
+
+  <div>
+    <label for="d">Starting date</label>
+    <input type="date" id="d">
+    <button id="today" type="button">today</button>
+  </div>
+
+  <div class="cards">
+    <section class="card temp">
+      <div class="kicker">Twin temperature date</div>
+      <div class="twin" id="t-twin">–</div>
+      <p class="gap" id="t-gap"></p>
+      <table>
+        <tr><td id="t-a-label">Starting date</td><td id="t-a"></td></tr>
+        <tr><td id="t-b-label">Twin date</td><td id="t-b"></td></tr>
+      </table>
+    </section>
+    <section class="card sun">
+      <div class="kicker">Twin sunset date</div>
+      <div class="twin" id="s-twin">–</div>
+      <p class="gap" id="s-gap"></p>
+      <table>
+        <tr><td id="s-a-label">Starting date</td><td id="s-a"></td></tr>
+        <tr><td id="s-b-label">Twin date</td><td id="s-b"></td></tr>
+      </table>
+    </section>
+  </div>
+
+  <footer>
+    <p><strong>How it works.</strong> Over a year, the normal daily high and the sunset time each rise and fall once.
+      The twin date is the next date when the value returns to where it started, after first moving away from it.</p>
+    <p><strong>Temperature:</strong> mean daily maximum at Copenhagen Airport (Kastrup), DMI normals 1991–2020,
+      with a smooth curve through the monthly values. This is climate, not a forecast.</p>
+    <p><strong>Sunset:</strong> calculated with the NOAA solar equations for 55.676° N, 12.568° E, shown in local clock time
+      (CET or CEST, so daylight saving time counts).</p>
+  </footer>
+</main>
+
+<script>
+const LAT = 55.6761, LON = 12.5683, TZ = "Europe/Copenhagen";
+const DAY = 86400000;
+
+// ---- dates: work with UTC-midnight Date objects that stand for calendar days ----
+const ymd = d => d.toISOString().slice(0, 10);
+const parse = s => new Date(s + "T00:00:00Z");
+const addDays = (d, n) => new Date(d.getTime() + n * DAY);
+const todayCph = () => parse(new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()));
+const fmtLong = d => d.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "long", year: "numeric" });
+
+// ---- climatology: mean daily max °C, Copenhagen Airport 1991–2020 (DMI) ----
+const MONTHLY_MAX = [3.3, 3.4, 6.3, 11.3, 15.8, 19.2, 22.7, 21.4, 17.4, 12.2, 7.6, 4.6];
+function normalHigh(d) {
+  // periodic Catmull-Rom spline through mid-month points
+  const y = d.getUTCFullYear();
+  const yearLen = (Date.UTC(y + 1, 0, 1) - Date.UTC(y, 0, 1)) / DAY;
+  const doy = (d - Date.UTC(y, 0, 1)) / DAY;
+  const pos = (doy + 0.5) / yearLen * 12 - 0.5;      // 0 = middle of January
+  const i = Math.floor(pos), t = pos - i;
+  const p = k => MONTHLY_MAX[((i + k) % 12 + 12) % 12];
+  const p0 = p(-1), p1 = p(0), p2 = p(1), p3 = p(2);
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+}
+
+// ---- sunset (NOAA algorithm), returned as local clock minutes after midnight ----
+function sunsetUTC(d) {
+  const rad = Math.PI / 180;
+  const jd = d.getTime() / DAY + 2440587.5 + 0.5;    // Julian day at 12:00 UTC
+  const T = (jd - 2451545) / 36525;
+  const L0 = (280.46646 + T * (36000.76983 + 0.0003032 * T)) % 360;
+  const M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
+  const e = 0.016708634 - T * (0.000042037 + 0.0000001267 * T);
+  const C = Math.sin(M * rad) * (1.914602 - T * (0.004817 + 0.000014 * T))
+          + Math.sin(2 * M * rad) * (0.019993 - 0.000101 * T) + Math.sin(3 * M * rad) * 0.000289;
+  const omega = 125.04 - 1934.136 * T;
+  const lambda = L0 + C - 0.00569 - 0.00478 * Math.sin(omega * rad);
+  const eps0 = 23 + (26 + (21.448 - T * (46.815 + T * (0.00059 - T * 0.001813))) / 60) / 60;
+  const eps = eps0 + 0.00256 * Math.cos(omega * rad);
+  const decl = Math.asin(Math.sin(eps * rad) * Math.sin(lambda * rad)) / rad;
+  const yv = Math.tan(eps / 2 * rad) ** 2;
+  const eqTime = 4 / rad * (yv * Math.sin(2 * L0 * rad) - 2 * e * Math.sin(M * rad)
+    + 4 * e * yv * Math.sin(M * rad) * Math.cos(2 * L0 * rad)
+    - 0.5 * yv * yv * Math.sin(4 * L0 * rad) - 1.25 * e * e * Math.sin(2 * M * rad));
+  const cosH = Math.cos(90.833 * rad) / (Math.cos(LAT * rad) * Math.cos(decl * rad)) - Math.tan(LAT * rad) * Math.tan(decl * rad);
+  const H = Math.acos(cosH) / rad;
+  const minutesUTC = 720 - 4 * (LON - H) - eqTime;
+  return new Date(d.getTime() + minutesUTC * 60000);
+}
+function sunsetLocalMinutes(d) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+    .formatToParts(sunsetUTC(d));
+  const g = t => +parts.find(p => p.type === t).value;
+  return g("hour") * 60 + g("minute") + g("second") / 60;
+}
+const fmtClock = m => { const r = Math.round(m); return `${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`; };
+
+// ---- twin search ----
+// "Roughly the same" = within tol. The value first has to move clearly away from the start
+// value (beyond tol), then the twin is the closest date once it comes back within tol.
+function findTwin(f, start, tol) {
+  const v0 = f(start);
+  let n = 1, side = 0;
+  for (; n <= 800 && !side; n++) {
+    const v = f(addDays(start, n));
+    if (Math.abs(v - v0) > tol) side = Math.sign(v - v0);
+  }
+  for (; n <= 1200; n++) {
+    let v = f(addDays(start, n));
+    if (side * (v - v0) <= tol) {
+      // in the band (or jumped past it): walk on while it keeps getting closer
+      let best = { date: addDays(start, n), value: v, v0 };
+      for (let k = n + 1; k <= n + 60; k++) {
+        v = f(addDays(start, k));
+        if (Math.abs(v - v0) >= Math.abs(best.value - v0)) break;
+        best = { date: addDays(start, k), value: v, v0 };
+      }
+      return best;
+    }
+  }
+  return null;
+}
+
+function describeGap(start, twin) {
+  const days = Math.round((twin - start) / DAY);
+  const months = days / 30.44;
+  const rough = months >= 1.5 ? `about ${Math.round(months)} months` : `${Math.round(days / 7)} weeks`;
+  return `${days} days from the starting date (${rough})`;
+}
+
+const $ = id => document.getElementById(id);
+function render(start) {
+  const t = findTwin(normalHigh, start, 0.1);
+  $("t-twin").textContent = fmtLong(t.date);
+  $("t-gap").textContent = describeGap(start, t.date);
+  $("t-a-label").textContent = fmtLong(start);
+  $("t-a").textContent = `${t.v0.toFixed(1)} °C normal high`;
+  $("t-b-label").textContent = fmtLong(t.date);
+  $("t-b").textContent = `${t.value.toFixed(1)} °C normal high`;
+
+  const s = findTwin(sunsetLocalMinutes, start, 1);
+  $("s-twin").textContent = fmtLong(s.date);
+  $("s-gap").textContent = describeGap(start, s.date);
+  $("s-a-label").textContent = fmtLong(start);
+  $("s-a").textContent = `sunset ${fmtClock(s.v0)}`;
+  $("s-b-label").textContent = fmtLong(s.date);
+  $("s-b").textContent = `sunset ${fmtClock(s.value)}`;
+}
+
+const input = $("d");
+function setDate(d, push) {
+  input.value = ymd(d);
+  render(d);
+  if (push) history.replaceState(null, "", d.getTime() === todayCph().getTime() ? location.pathname : `?date=${ymd(d)}`);
+}
+input.addEventListener("change", () => input.value && setDate(parse(input.value), true));
+$("today").addEventListener("click", () => setDate(todayCph(), true));
+const q = new URLSearchParams(location.search).get("date");
+setDate(q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? parse(q) : todayCph(), false);
+</script>
+</body>
+</html>
