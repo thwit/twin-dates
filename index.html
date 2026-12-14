@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Twin dates · Copenhagen</title>
+<title>Twin dates</title>
 <style>
-  :root { color-scheme: light; --ink: #111; --muted: #666; --rule: #111; --faint: #ccc; --paper: #fff; }
+  :root { color-scheme: light; --ink: #111; --muted: #666; --rule: #111; --faint: #bbb; --paper: #fff; }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--paper); color: var(--ink);
@@ -14,17 +14,29 @@
   }
   main { max-width: 44rem; margin: 0 auto; }
   h1 { font-size: 14px; font-weight: bold; margin: 0 0 1rem; }
-  p { margin: 0 0 2rem; }
+  p { margin: 0 0 1.5rem; }
+  .place { margin: 0 0 2rem; position: relative; }
+  .place input {
+    font: inherit; color: var(--ink); background: transparent; border: none; border-bottom: 1px solid var(--ink);
+    padding: 0 0 1px; width: 22rem; max-width: 70%; outline: none; border-radius: 0;
+  }
+  .place input::placeholder { color: var(--faint); }
+  .results { list-style: none; margin: .4rem 0 0; padding: 0; }
+  .results button { font: inherit; color: var(--ink); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+  .results button::before { content: "> "; color: var(--muted); }
+  .results button:hover, .results button:focus { text-decoration: underline; outline: none; }
+  .results .msg { color: var(--muted); }
   table { border-collapse: collapse; width: 100%; margin: 0 0 3rem; border-top: 1.5px solid var(--rule); border-bottom: 1.5px solid var(--rule); }
   th, td { text-align: left; padding: .3rem .75rem .3rem 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
   thead th { font-weight: normal; border-bottom: 1px solid var(--rule); }
   td.num, th.num { text-align: right; padding-right: 0; }
-  td.na { color: var(--faint); }
+  .wait { color: var(--faint); }
   figure { margin: 0 0 2.5rem; position: relative; }
   figure svg { display: block; width: 100%; height: 220px; overflow: visible; touch-action: pan-y; }
   figcaption { margin-top: 1.75rem; }
   figcaption b { font-weight: bold; }
-  .axis text, .lbl { font: 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; fill: var(--ink); }
+  .axis text, .lbl, .note { font: 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; fill: var(--ink); }
+  .note { fill: var(--muted); }
   .axisline, .tick { stroke: var(--ink); stroke-width: 1; }
   .series { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
   .link { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 3; }
@@ -37,53 +49,101 @@
 </head>
 <body>
 <main>
-  <h1>Twin dates, Copenhagen</h1>
-  <p>This page shows two twin dates for Copenhagen. A twin date is the next date with the same sunset time or the same average maximum temperature as today.</p>
+  <h1 id="title">Twin dates</h1>
+  <p>This page shows two twin dates for a place. A twin date is the next date with the same sunset time or the same average maximum temperature as today. To change the place, type the name of a city.</p>
+
+  <form class="place" id="search" autocomplete="off">
+    <label for="q">place:</label> <input id="q" type="search" placeholder="city name" spellcheck="false">
+    <ul class="results" id="results"></ul>
+  </form>
 
   <table>
     <thead><tr><th></th><th>date</th><th class="num">normal high</th><th class="num">sunset</th></tr></thead>
     <tbody>
       <tr><td>today</td><td id="d-today"></td><td class="num" id="v-today-t"></td><td class="num" id="v-today-s"></td></tr>
-      <tr><td>twin, temperature</td><td id="t-twin"></td><td class="num" id="t-gap"></td><td class="num" id="t-sun"></td></tr>
-      <tr><td>twin, sunset</td><td id="s-twin"></td><td class="num" id="s-temp"></td><td class="num" id="s-gap"></td></tr>
+      <tr><td>twin, temperature</td><td id="t-twin"></td><td class="num" id="t-temp"></td><td class="num" id="t-sun"></td></tr>
+      <tr><td>twin, sunset</td><td id="s-twin"></td><td class="num" id="s-temp"></td><td class="num" id="s-sun"></td></tr>
     </tbody>
   </table>
 
   <figure><svg id="c-temp" role="img" aria-label="Normal daily maximum temperature"></svg><div class="tip"></div>
-    <figcaption><b>Fig. 1.</b> Normal daily maximum temperature (&deg;C), Copenhagen Airport, 1991&ndash;2020.</figcaption></figure>
+    <figcaption><b>Fig. 1.</b> Normal daily maximum temperature (&deg;C), 1991&ndash;2020 average. Data: ERA5 reanalysis via Open-Meteo.</figcaption></figure>
   <figure><svg id="c-sun" role="img" aria-label="Sunset time"></svg><div class="tip"></div>
-    <figcaption><b>Fig. 2.</b> Sunset, local clock time.</figcaption></figure>
+    <figcaption><b>Fig. 2.</b> Sunset, local clock time (<span id="tzname"></span>).</figcaption></figure>
 </main>
 
 <script>
-const LAT = 55.6761, LON = 12.5683, TZ = "Europe/Copenhagen";
+// ---- place: from the URL, default Copenhagen ----
+const DEFAULT = { name: "Copenhagen, Denmark", lat: 55.6761, lon: 12.5683, tz: "Europe/Copenhagen" };
+function placeFromURL() {
+  const q = new URLSearchParams(location.search);
+  const lat = parseFloat(q.get("lat")), lon = parseFloat(q.get("lon")), tz = q.get("tz");
+  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && tz)) return DEFAULT;
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); } catch { return DEFAULT; }
+  return { name: q.get("city") || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat, lon, tz };
+}
+const PLACE = placeFromURL();
+const { lat: LAT, lon: LON, tz: TZ } = PLACE;
 const DAY = 86400000;
 
-// ---- dates: work with UTC-midnight Date objects that stand for calendar days ----
-const ymd = d => d.toISOString().slice(0, 10);
+// ---- dates: UTC-midnight Date objects stand for calendar days ----
 const parse = s => new Date(s + "T00:00:00Z");
 const addDays = (d, n) => new Date(d.getTime() + n * DAY);
-const todayCph = () => parse(new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()));
+const today = () => parse(new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date()));
 const fmtLong = d => d.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const fmtShort = d => d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 
-// ---- climatology: mean daily max °C, Copenhagen Airport 1991–2020 (DMI) ----
-const MONTHLY_MAX = [3.3, 3.4, 6.3, 11.3, 15.8, 19.2, 22.7, 21.4, 17.4, 12.2, 7.6, 4.6];
-function normalHigh(d) {
-  // periodic Catmull-Rom spline through mid-month points
-  const y = d.getUTCFullYear();
-  const yearLen = (Date.UTC(y + 1, 0, 1) - Date.UTC(y, 0, 1)) / DAY;
-  const doy = (d - Date.UTC(y, 0, 1)) / DAY;
-  const pos = (doy + 0.5) / yearLen * 12 - 0.5;      // 0 = middle of January
-  const i = Math.floor(pos), t = pos - i;
-  const p = k => MONTHLY_MAX[((i + k) % 12 + 12) % 12];
-  const p0 = p(-1), p1 = p(0), p2 = p(1), p3 = p(2);
-  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+// day of a 365-day year (Feb 29 falls between Feb 28 and Mar 1)
+function doy365(d) {
+  const y = d.getUTCFullYear(), mo = d.getUTCMonth(), da = d.getUTCDate();
+  const n = Math.round((Date.UTC(2001, mo, mo === 1 ? Math.min(da, 28) : da) - Date.UTC(2001, 0, 1)) / DAY);
+  return mo === 1 && da === 29 ? n + 0.5 : n;
 }
 
-// ---- sunset (NOAA algorithm), returned as local clock minutes after midnight ----
-function sunsetUTC(d) {
+// ---- climatology: daily max temperature 1991–2020, smoothed to 3 annual harmonics ----
+const HARMONICS = 3;
+function fitHarmonics(dates, values) {
+  const sum = new Array(365).fill(0), cnt = new Array(365).fill(0);
+  dates.forEach((s, i) => {
+    if (values[i] == null) return;
+    const k = Math.floor(doy365(parse(s)));
+    sum[k] += values[i]; cnt[k]++;
+  });
+  const mean = sum.map((s, k) => s / cnt[k]);
+  if (mean.some(v => !isFinite(v))) throw new Error("incomplete data");
+  const c = [mean.reduce((a, b) => a + b) / 365];
+  for (let h = 1; h <= HARMONICS; h++) {
+    let a = 0, b = 0;
+    mean.forEach((v, k) => { const w = 2 * Math.PI * h * k / 365; a += v * Math.cos(w); b += v * Math.sin(w); });
+    c.push(2 * a / 365, 2 * b / 365);
+  }
+  return c;
+}
+const harmonicValue = c => d => {
+  const k = doy365(d);
+  let v = c[0];
+  for (let h = 1; h <= HARMONICS; h++) { const w = 2 * Math.PI * h * k / 365; v += c[2 * h - 1] * Math.cos(w) + c[2 * h] * Math.sin(w); }
+  return v;
+};
+async function loadClimate() {
+  const key = `clim1:${LAT.toFixed(2)},${LON.toFixed(2)}`;
+  try { const c = JSON.parse(localStorage.getItem(key)); if (Array.isArray(c) && c.length === 1 + 2 * HARMONICS) return c; } catch {}
+  const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${LAT}&longitude=${LON}` +
+              `&start_date=1991-01-01&end_date=2020-12-31&daily=temperature_2m_max&timezone=GMT`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  const c = fitHarmonics(j.daily.time, j.daily.temperature_2m_max);
+  try { localStorage.setItem(key, JSON.stringify(c)); } catch {}
+  return c;
+}
+
+// ---- sunset (NOAA algorithm) ----
+// Minutes after local midnight of the given calendar date (can pass 24:00 in high-latitude summer).
+// NaN when the sun does not set (midnight sun) or does not rise (polar night).
+function sunsetMinutesUTC(d) {
   const rad = Math.PI / 180;
-  const jd = d.getTime() / DAY + 2440587.5 + 0.5;    // Julian day at 12:00 UTC
+  const jd = d.getTime() / DAY + 2440587.5 + 0.5 - LON / 360;   // Julian day at local solar noon
   const T = (jd - 2451545) / 36525;
   const L0 = (280.46646 + T * (36000.76983 + 0.0003032 * T)) % 360;
   const M = 357.52911 + T * (35999.05029 - 0.0001537 * T);
@@ -100,37 +160,46 @@ function sunsetUTC(d) {
     + 4 * e * yv * Math.sin(M * rad) * Math.cos(2 * L0 * rad)
     - 0.5 * yv * yv * Math.sin(4 * L0 * rad) - 1.25 * e * e * Math.sin(2 * M * rad));
   const cosH = Math.cos(90.833 * rad) / (Math.cos(LAT * rad) * Math.cos(decl * rad)) - Math.tan(LAT * rad) * Math.tan(decl * rad);
-  const H = Math.acos(cosH) / rad;
-  const minutesUTC = 720 - 4 * (LON - H) - eqTime;
-  return new Date(d.getTime() + minutesUTC * 60000);
+  if (cosH < -1 || cosH > 1) return NaN;
+  return 720 - 4 * (LON - Math.acos(cosH) / rad) - eqTime;
 }
-const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const partsFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+function utcOffsetMinutes(instant) {   // offset of TZ at that instant, e.g. +60 for CET
+  const p = {}; for (const x of partsFmt.formatToParts(instant)) p[x.type] = +x.value;
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(instant / 1000) * 1000) / 60000);
+}
 function sunsetLocalMinutes(d) {
-  const parts = clockFmt.formatToParts(sunsetUTC(d));
-  const g = t => +parts.find(p => p.type === t).value;
-  return g("hour") * 60 + g("minute") + g("second") / 60;
+  const mUTC = sunsetMinutesUTC(d);
+  if (isNaN(mUTC)) return NaN;
+  return mUTC + utcOffsetMinutes(new Date(d.getTime() + mUTC * 60000));
 }
-const fmtClock = m => { const r = Math.round(m); return `${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`; };
+const fmtClock = m => {
+  if (isNaN(m)) return "none";
+  const r = ((Math.round(m) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}`;
+};
 
 // ---- twin search ----
 // "Roughly the same" = within tol. The value first has to move clearly away from the start
 // value (beyond tol), then the twin is the closest date once it comes back within tol.
-// dir = -1 searches backwards in time instead (the "previous twin").
+// dir = -1 searches backwards in time instead (the "previous twin"). Days without a value are skipped.
 function findTwin(f, start, tol, dir = 1) {
   const v0 = f(start), at = n => addDays(start, n * dir);
+  if (isNaN(v0)) return null;
   let n = 1, side = 0;
   for (; n <= 800 && !side; n++) {
     const v = f(at(n));
     if (Math.abs(v - v0) > tol) side = Math.sign(v - v0);
   }
+  if (!side) return null;
   for (; n <= 1200; n++) {
     let v = f(at(n));
     if (side * (v - v0) <= tol) {
-      // in the band (or jumped past it): walk on while it keeps getting closer
       let best = { date: at(n), value: v, v0 };
       for (let k = n + 1; k <= n + 60; k++) {
         v = f(at(k));
-        if (Math.abs(v - v0) >= Math.abs(best.value - v0)) break;
+        if (!(Math.abs(v - v0) < Math.abs(best.value - v0))) break;
         best = { date: at(k), value: v, v0 };
       }
       return best;
@@ -139,11 +208,18 @@ function findTwin(f, start, tol, dir = 1) {
   return null;
 }
 
+// tolerance scales with how much the value changes over a year
+function yearRange(f, start) {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < 366; i++) { const v = f(addDays(start, i)); if (!isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  return hi > lo ? hi - lo : 0;
+}
 const memo = f => { const m = new Map(); return d => { const k = d.getTime(); let v = m.get(k); if (v === undefined) m.set(k, v = f(d)); return v; }; };
-const highF = memo(normalHigh), sunF = memo(sunsetLocalMinutes);
-const TEMP = { f: highF, tol: 0.1, fmt: v => `${v.toFixed(1)} °C`, tick: v => `${v}°`, step: 5 };
-const SUN  = { f: sunF, tol: 1, fmt: v => fmtClock(v), tick: v => fmtClock(v), step: 60 };
-const fmtShort = d => d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+const niceStep = (range, steps) => steps.find(s => range / s <= 7) || steps[steps.length - 1];
+
+const sunF = memo(sunsetLocalMinutes);
+const SUN = { f: sunF, fmt: fmtClock, tick: fmtClock, tol: 1, steps: [10, 15, 20, 30, 60, 120, 180] };
+const TEMP = { f: null, fmt: v => `${v.toFixed(1)} °C`, tick: v => `${v}°`, tol: 0.1, steps: [0.5, 1, 2, 5, 10] };
 
 // ---- charts ----
 const NS = "http://www.w3.org/2000/svg";
@@ -155,18 +231,29 @@ function el(parent, tag, attrs, text) {
   return e;
 }
 
+function drawNote(svg, text) {
+  const W = svg.clientWidth || 700;
+  svg.setAttribute("viewBox", `0 0 ${W} 220`);
+  svg.replaceChildren();
+  el(svg, "text", { class: "note", x: W / 2, y: 110, "text-anchor": "middle" }, text);
+}
+
 function drawChart(svg, cfg, start) {
   const W = svg.clientWidth || 700, H = 220, m = { l: 52, r: 8, t: 18, b: 16 };
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.replaceChildren();
   const tip = svg.parentElement.querySelector(".tip");
 
-  // fixed window around today, independent of the chosen starting date
-  const from = addDays(todayCph(), -30), days = 30 + 365 + 30;
+  // fixed window around today
+  const from = addDays(today(), -30), days = 30 + 365 + 30;
   const pts = [];
   for (let i = 0; i <= days; i++) { const d = addDays(from, i); pts.push([d, cfg.f(d)]); }
-  let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
-  lo = Math.floor(lo / cfg.step) * cfg.step; hi = Math.ceil(hi / cfg.step) * cfg.step;
+  const vals = pts.map(p => p[1]).filter(v => !isNaN(v));
+  if (!vals.length) return drawNote(svg, "the sun does not set here in this period");
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const step = niceStep(Math.max(hi - lo, 1e-6), cfg.steps);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  if (hi === lo) hi = lo + step;
   const x = d => m.l + (d - from) / DAY / days * (W - m.l - m.r);
   const y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
   const xInv = px => addDays(from, Math.round((px - m.l) / (W - m.l - m.r) * days));
@@ -175,11 +262,11 @@ function drawChart(svg, cfg, start) {
   const ax = el(svg, "g", { class: "axis" });
   el(ax, "line", { class: "axisline", x1: m.l - 6, x2: m.l - 6, y1: y(lo), y2: y(hi) });
   el(ax, "line", { class: "axisline", x1: m.l, x2: W - m.r, y1: H - m.b + 6, y2: H - m.b + 6 });
-  for (let v = lo; v <= hi + 1e-9; v += cfg.step) {
-    el(ax, "line", { class: "tick", x1: m.l - 10, x2: m.l - 6, y1: y(v), y2: y(v) });
-    el(ax, "text", { x: m.l - 13, y: y(v) + 4, "text-anchor": "end" }, cfg.tick(v));
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    const vv = Math.round(v / step) * step;
+    el(ax, "line", { class: "tick", x1: m.l - 10, x2: m.l - 6, y1: y(vv), y2: y(vv) });
+    el(ax, "text", { x: m.l - 13, y: y(vv) + 4, "text-anchor": "end" }, cfg.tick(+vv.toFixed(2)));
   }
-  // x axis: month ticks, year on January (and labels thinned on narrow screens)
   const every = W < 520 ? 3 : W < 800 ? 2 : 1;
   let d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
   for (; x(d) <= W - m.r; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
@@ -190,11 +277,13 @@ function drawChart(svg, cfg, start) {
          mo === 0 ? String(d.getUTCFullYear()) : d.toLocaleDateString("en-GB", { timeZone: "UTC", month: "short" }));
   }
 
-  // series, broken at clock changes
-  let path = "";
+  // series, broken at clock changes and on days without a value
+  let path = "", pen = false;
   pts.forEach(([dd, v], i) => {
-    const jump = i && Math.abs(v - pts[i - 1][1]) > 20;
-    path += `${i === 0 || jump ? "M" : "L"}${x(dd).toFixed(1)},${y(v).toFixed(1)}`;
+    if (isNaN(v)) { pen = false; return; }
+    const jump = pen && Math.abs(v - pts[i - 1][1]) > 30;
+    path += `${!pen || jump ? "M" : "L"}${x(dd).toFixed(1)},${y(v).toFixed(1)}`;
+    pen = true;
   });
   el(svg, "path", { class: "series", d: path });
 
@@ -205,6 +294,7 @@ function drawChart(svg, cfg, start) {
   function pair(g, date, dotClass, labels) {
     g.replaceChildren();
     let t = findTwin(cfg.f, date, cfg.tol);
+    if (!t) return null;
     t.prev = false;
     if (!inside(t.date)) { const p = findTwin(cfg.f, date, cfg.tol, -1); if (p && inside(p.date)) { t = p; t.prev = true; } }
     const showA = inside(date), showB = inside(t.date);
@@ -238,42 +328,104 @@ function drawChart(svg, cfg, start) {
     hov.style.display = "";
     cross.setAttribute("x1", x(date)); cross.setAttribute("x2", x(date));
     const t = pair(hovPair, date, "hdot");
-    const gap = Math.round((t.date - date) / DAY);
-    tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(t.v0)}<br>${t.prev ? "previous twin" : "twin"} <b>${fmtShort(t.date)}</b> · ${cfg.fmt(t.value)}<br><span style="color:var(--muted)">${Math.abs(gap)} days ${gap < 0 ? "earlier" : "later"}</span>`;
+    if (t) {
+      const gap = Math.round((t.date - date) / DAY);
+      tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(t.v0)}<br>${t.prev ? "previous twin" : "twin"} <b>${fmtShort(t.date)}</b> · ${cfg.fmt(t.value)}<br><span style="color:var(--muted)">${Math.abs(gap)} days ${gap < 0 ? "earlier" : "later"}</span>`;
+    } else {
+      tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(cfg.f(date))}<br><span style="color:var(--muted)">no twin</span>`;
+    }
     tip.style.display = "block";
-    tip.style.top = y(t.v0) < H / 2 ? `${(H * 0.55) / H * r.height + 24}px` : "";
+    const vy = t ? y(t.v0) : H;
+    tip.style.top = vy < H / 2 ? `${0.55 * r.height + 24}px` : "";
     const left = x(date) / W * r.width;
     tip.style.left = left > r.width - 220 ? "" : `${left + 12}px`;
     tip.style.right = left > r.width - 220 ? `${r.width - left + 12}px` : "";
-    return date;
   }
   hit.addEventListener("pointermove", show);
   hit.addEventListener("pointerleave", () => { hov.style.display = "none"; tip.style.display = "none"; cur.style.opacity = 1; });
 }
 
+// ---- page ----
 const $ = id => document.getElementById(id);
-let current;
-function render(start) {
-  current = start;
-  drawChart($("c-temp"), TEMP, start);
-  drawChart($("c-sun"), SUN, start);
-  const t = findTwin(highF, start, 0.1);
-  $("d-today").textContent = fmtLong(start);
-  $("v-today-t").textContent = `${t.v0.toFixed(1)} °C`;
-  $("t-twin").textContent = fmtLong(t.date);
-  $("t-gap").textContent = `${t.value.toFixed(1)} °C`;
+let tempState = "loading";   // "loading" | "error" | "ready"
 
-  const s = findTwin(sunF, start, 1);
-  $("s-twin").textContent = fmtLong(s.date);
-  $("s-gap").textContent = fmtClock(s.value);
-  $("v-today-s").textContent = fmtClock(s.v0);
-  $("t-sun").textContent = fmtClock(sunF(t.date));
-  $("s-temp").textContent = `${highF(s.date).toFixed(1)} °C`;
+function render() {
+  const start = today();
+  $("d-today").textContent = fmtLong(start);
+
+  const s = findTwin(sunF, start, SUN.tol);
+  drawChart($("c-sun"), SUN, start);
+  $("v-today-s").textContent = fmtClock(sunF(start));
+  $("s-twin").textContent = s ? fmtLong(s.date) : "none";
+  $("s-sun").textContent = s ? fmtClock(s.value) : "";
+
+  const t = tempState === "ready" ? findTwin(TEMP.f, start, TEMP.tol) : null;
+  const wait = tempState === "loading" ? "loading" : "no data";
+  const setT = (id, v) => { const e = $(id); e.textContent = v ?? wait; e.classList.toggle("wait", v == null); };
+  if (tempState === "ready") drawChart($("c-temp"), TEMP, start);
+  else drawNote($("c-temp"), tempState === "loading" ? "loading temperature data" : "temperature data could not be loaded");
+  setT("v-today-t", tempState === "ready" ? TEMP.fmt(TEMP.f(start)) : null);
+  setT("t-twin", t ? fmtLong(t.date) : tempState === "ready" ? "none" : null);
+  setT("t-temp", t ? TEMP.fmt(t.value) : tempState === "ready" ? "" : null);
+  setT("t-sun", t ? fmtClock(sunF(t.date)) : tempState === "ready" ? "" : null);
+  setT("s-temp", s && tempState === "ready" ? TEMP.fmt(TEMP.f(s.date)) : !s && tempState === "ready" ? "" : null);
 }
 
+document.title = `Twin dates · ${PLACE.name}`;
+$("title").textContent = `Twin dates, ${PLACE.name}`;
+$("tzname").textContent = TZ;
+$("q").value = PLACE.name;
+SUN.tol = Math.min(1, Math.max(0.1, yearRange(sunF, today()) / 400));
+render();
+
+loadClimate().then(c => {
+  TEMP.f = memo(harmonicValue(c));
+  TEMP.tol = Math.max(0.02, yearRange(TEMP.f, today()) / 200);
+  tempState = "ready";
+  render();
+}).catch(() => { tempState = "error"; render(); });
+
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render(current), 150); });
-render(todayCph());
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });
+
+// ---- place search (Open-Meteo geocoding) ----
+const input = $("q"), list = $("results");
+let searchTimer, lastQuery = "", found = [];
+function placeURL(r) {
+  const name = [r.name, r.country].filter(Boolean).join(", ");
+  const q = new URLSearchParams({ city: name, lat: r.latitude.toFixed(4), lon: r.longitude.toFixed(4), tz: r.timezone });
+  return `${location.pathname}?${q}`;
+}
+function showResults(items, msg) {
+  list.replaceChildren();
+  if (msg) { const li = document.createElement("li"); li.className = "msg"; li.textContent = msg; list.append(li); return; }
+  for (const r of items) {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button";
+    b.textContent = [r.name, r.admin1, r.country].filter(Boolean).join(", ");
+    b.addEventListener("click", () => { location.href = placeURL(r); });
+    li.append(b); list.append(li);
+  }
+}
+async function search(q) {
+  lastQuery = q;
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
+    const j = await r.json();
+    if (q !== lastQuery) return;
+    found = (j.results || []).filter(x => x.timezone);
+    showResults(found, found.length ? null : "no place found");
+  } catch { if (q === lastQuery) showResults([], "search failed"); }
+}
+input.addEventListener("focus", () => input.select());
+input.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = input.value.trim();
+  if (q.length < 2) { lastQuery = ""; found = []; showResults([]); return; }
+  searchTimer = setTimeout(() => search(q), 250);
+});
+input.addEventListener("keydown", e => { if (e.key === "Escape") { input.value = PLACE.name; showResults([]); input.blur(); } });
+$("search").addEventListener("submit", e => { e.preventDefault(); if (found[0]) location.href = placeURL(found[0]); });
 </script>
 </body>
 </html>
