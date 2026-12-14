@@ -22,15 +22,6 @@
   main { max-width: 46rem; width: 100%; }
   h1 { font-weight: normal; font-size: 2.2rem; margin: 0 0 .25rem; letter-spacing: -.01em; }
   .sub { color: var(--muted); margin: 0 0 2rem; max-width: 36rem; }
-  label { color: var(--muted); font-size: .95rem; }
-  input[type=date] {
-    font: inherit; color: var(--ink); background: transparent;
-    border: 1px solid var(--line); border-radius: 6px; padding: .3rem .5rem; margin-left: .4rem;
-  }
-  button {
-    font: inherit; font-size: .9rem; color: var(--muted); background: none;
-    border: none; text-decoration: underline; cursor: pointer; margin-left: .4rem;
-  }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: 1.25rem; margin-top: 1.75rem; }
   .card { border-top: 3px solid var(--accent); padding-top: 1rem; }
   .card.temp { --accent: var(--warm); }
@@ -62,13 +53,7 @@
 <body>
 <main>
   <h1>Twin dates</h1>
-  <p class="sub">This page shows two twin dates for Copenhagen. A twin date is the next date with the same sunset time or the same average maximum temperature as the start date.</p>
-
-  <div>
-    <label for="d">Start date</label>
-    <input type="date" id="d">
-    <button id="today" type="button">today</button>
-  </div>
+  <p class="sub">This page shows two twin dates for Copenhagen. A twin date is the next date with the same sunset time or the same average maximum temperature as today.</p>
 
   <div class="cards">
     <section class="card temp">
@@ -261,7 +246,7 @@ function drawChart(svg, cfg, start) {
   const hov = el(svg, "g", { style: "display:none" });
   const cross = el(hov, "line", { class: "cross", y1: m.t, y2: H - m.b });
   const hovPair = el(hov, "g", {});
-  const hit = el(svg, "rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent", style: "cursor:crosshair" });
+  const hit = el(svg, "rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
 
   function show(ev) {
     const r = svg.getBoundingClientRect();
@@ -282,7 +267,6 @@ function drawChart(svg, cfg, start) {
   }
   hit.addEventListener("pointermove", show);
   hit.addEventListener("pointerleave", () => { hov.style.display = "none"; tip.style.display = "none"; cur.style.opacity = 1; });
-  hit.addEventListener("click", ev => setDate(show(ev), true));
 }
 
 const $ = id => document.getElementById(id);
@@ -300,18 +284,9 @@ function render(start) {
   $("s-gap").textContent = fmtClock(s.v0);
 }
 
-const input = $("d");
-function setDate(d, push) {
-  input.value = ymd(d);
-  render(d);
-  if (push) history.replaceState(null, "", d.getTime() === todayCph().getTime() ? location.pathname : `?date=${ymd(d)}`);
-}
-input.addEventListener("change", () => input.value && setDate(parse(input.value), true));
-$("today").addEventListener("click", () => setDate(todayCph(), true));
 let resizeTimer;
 addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render(current), 150); });
-const q = new URLSearchParams(location.search).get("date");
-setDate(q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? parse(q) : todayCph(), false);
+render(todayCph());
 </script>
 </body>
 </html>
