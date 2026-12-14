@@ -41,6 +41,26 @@
   table { border-collapse: collapse; width: 100%; font-size: .95rem; }
   td { padding: .3rem 0; border-bottom: 1px solid var(--line); }
   td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .charts { margin-top: 2.75rem; }
+  .chart { position: relative; margin-bottom: 2rem; }
+  .chart h2 { font: 600 .75rem/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
+              color: var(--muted); margin: 0 0 .6rem; }
+  .chart svg { display: block; width: 100%; height: 230px; overflow: visible; touch-action: pan-y; }
+  .chart.temp-c { --accent: var(--warm); }
+  .chart.sun-c  { --accent: var(--cool); }
+  .axis text, .lbl { font: 11px system-ui, sans-serif; fill: var(--muted); }
+  .lbl.strong { fill: var(--ink); font-weight: 600; }
+  .grid { stroke: var(--line); stroke-width: 1; }
+  .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+  .link { stroke: var(--ink); stroke-width: 1.25; stroke-dasharray: 3 3; opacity: .55; }
+  .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .hdot { fill: var(--bg); stroke: var(--ink); stroke-width: 2; }
+  .cross { stroke: var(--muted); stroke-width: 1; }
+  .tip { position: absolute; top: 1.6rem; pointer-events: none; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 6px; padding: .4rem .6rem; font: 12.5px/1.45 system-ui, sans-serif; white-space: nowrap;
+         box-shadow: 0 2px 10px rgba(0,0,0,.08); display: none; }
+  .tip b { font-weight: 600; }
+  .hint { color: var(--muted); font-size: .85rem; margin: -.75rem 0 0; }
   footer { margin-top: 3rem; color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 1rem; }
   footer p { margin: .4rem 0; }
 </style>
@@ -75,6 +95,12 @@
         <tr><td id="s-b-label">Twin date</td><td id="s-b"></td></tr>
       </table>
     </section>
+  </div>
+
+  <div class="charts">
+    <div class="chart temp-c"><h2>Normal daily high, °C</h2><svg id="c-temp" role="img" aria-label="Normal daily high temperature over two years"></svg><div class="tip"></div></div>
+    <div class="chart sun-c"><h2>Sunset, local clock time</h2><svg id="c-sun" role="img" aria-label="Sunset time over two years"></svg><div class="tip"></div></div>
+    <p class="hint">Hover a chart to see any date and its twin. Click to make it the starting date.</p>
   </div>
 
   <footer>
@@ -136,9 +162,9 @@ function sunsetUTC(d) {
   const minutesUTC = 720 - 4 * (LON - H) - eqTime;
   return new Date(d.getTime() + minutesUTC * 60000);
 }
+const clockFmt = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 function sunsetLocalMinutes(d) {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-    .formatToParts(sunsetUTC(d));
+  const parts = clockFmt.formatToParts(sunsetUTC(d));
   const g = t => +parts.find(p => p.type === t).value;
   return g("hour") * 60 + g("minute") + g("second") / 60;
 }
@@ -177,9 +203,116 @@ function describeGap(start, twin) {
   return `${days} days from the starting date (${rough})`;
 }
 
+const memo = f => { const m = new Map(); return d => { const k = d.getTime(); let v = m.get(k); if (v === undefined) m.set(k, v = f(d)); return v; }; };
+const highF = memo(normalHigh), sunF = memo(sunsetLocalMinutes);
+const TEMP = { f: highF, tol: 0.1, fmt: v => `${v.toFixed(1)} °C`, tick: v => `${v}°`, step: 5 };
+const SUN  = { f: sunF, tol: 1, fmt: v => fmtClock(v), tick: v => fmtClock(v), step: 60 };
+const fmtShort = d => d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+// ---- charts ----
+const NS = "http://www.w3.org/2000/svg";
+function el(parent, tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  parent.appendChild(e);
+  return e;
+}
+
+function drawChart(svg, cfg, start) {
+  const W = svg.clientWidth || 700, H = 230, m = { l: 46, r: 14, t: 22, b: 24 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  const tip = svg.parentElement.querySelector(".tip");
+
+  const from = addDays(start, -20), days = 760;
+  const pts = [];
+  for (let i = 0; i <= days; i++) { const d = addDays(from, i); pts.push([d, cfg.f(d)]); }
+  let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
+  lo = Math.floor(lo / cfg.step) * cfg.step; hi = Math.ceil(hi / cfg.step) * cfg.step;
+  const x = d => m.l + (d - from) / DAY / days * (W - m.l - m.r);
+  const y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+  const xInv = px => addDays(from, Math.round((px - m.l) / (W - m.l - m.r) * days));
+
+  // grid + y axis
+  const ax = el(svg, "g", { class: "axis" });
+  for (let v = lo; v <= hi + 1e-9; v += cfg.step) {
+    el(ax, "line", { class: "grid", x1: m.l, x2: W - m.r, y1: y(v), y2: y(v) });
+    el(ax, "text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end" }, cfg.tick(v));
+  }
+  // x axis: month ticks, year on January (and labels thinned on narrow screens)
+  const every = W < 520 ? 3 : W < 800 ? 2 : 1;
+  let d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
+  for (; x(d) <= W - m.r; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    const mo = d.getUTCMonth();
+    el(ax, "line", { class: "grid", x1: x(d), x2: x(d), y1: H - m.b, y2: H - m.b + 4 });
+    if (mo % every === 0 || mo === 0)
+      el(ax, "text", { x: x(d), y: H - 6, "text-anchor": "middle" },
+         mo === 0 ? String(d.getUTCFullYear()) : d.toLocaleDateString("en-GB", { timeZone: "UTC", month: "short" }));
+  }
+
+  // series, broken at clock changes
+  let path = "";
+  pts.forEach(([dd, v], i) => {
+    const jump = i && Math.abs(v - pts[i - 1][1]) > 20;
+    path += `${i === 0 || jump ? "M" : "L"}${x(dd).toFixed(1)},${y(v).toFixed(1)}`;
+  });
+  el(svg, "path", { class: "series", d: path });
+
+  // a date and its twin: dashed link at the shared value, two dots, labels
+  function pair(g, date, dotClass, labels) {
+    g.replaceChildren();
+    const t = findTwin(cfg.f, date, cfg.tol);
+    const xa = x(date), xb = Math.min(x(t.date), W - m.r), ya = y(t.v0), yb = y(t.value);
+    el(g, "line", { class: "link", x1: xa, x2: xb, y1: ya, y2: ya });
+    if (x(t.date) <= W - m.r) el(g, "circle", { class: dotClass, cx: xb, cy: yb, r: 5 });
+    el(g, "circle", { class: dotClass, cx: xa, cy: ya, r: 5 });
+    if (labels) {
+      const above = ya > m.t + 30 ? -10 : 18;
+      el(g, "text", { class: "lbl strong", x: xa, y: ya + above, "text-anchor": xa < m.l + 40 ? "start" : "middle" }, labels[0]);
+      const crowded = Math.abs(xb - xa) < 55, flip = crowded ? above < 0 : !(yb > m.t + 30);
+      if (x(t.date) <= W - m.r)
+        el(g, "text", { class: "lbl strong", x: xb, y: yb + (flip ? 18 : -10), "text-anchor": xb > W - m.r - 50 ? "end" : "middle" }, labels[1]);
+    }
+    return t;
+  }
+  const cur = el(svg, "g", {});
+  pair(cur, start, "dot", [fmtShort(start).replace(/ \d{4}$/, ""), "twin"]);
+
+  const hov = el(svg, "g", { style: "display:none" });
+  const cross = el(hov, "line", { class: "cross", y1: m.t, y2: H - m.b });
+  const hovPair = el(hov, "g", {});
+  const hit = el(svg, "rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent", style: "cursor:crosshair" });
+
+  function show(ev) {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) * W / r.width;
+    const date = xInv(Math.max(m.l, Math.min(W - m.r, px)));
+    cur.style.opacity = .35;
+    hov.style.display = "";
+    cross.setAttribute("x1", x(date)); cross.setAttribute("x2", x(date));
+    const t = pair(hovPair, date, "hdot");
+    const days = Math.round((t.date - date) / DAY);
+    tip.innerHTML = `<b>${fmtShort(date)}</b> · ${cfg.fmt(t.v0)}<br>twin <b>${fmtShort(t.date)}</b> · ${cfg.fmt(t.value)}<br><span style="color:var(--muted)">${days} days later</span>`;
+    tip.style.display = "block";
+    tip.style.top = y(t.v0) < H / 2 ? `${(H * 0.55) / H * r.height + 24}px` : "";
+    const left = x(date) / W * r.width;
+    tip.style.left = left > r.width - 220 ? "" : `${left + 12}px`;
+    tip.style.right = left > r.width - 220 ? `${r.width - left + 12}px` : "";
+    return date;
+  }
+  hit.addEventListener("pointermove", show);
+  hit.addEventListener("pointerleave", () => { hov.style.display = "none"; tip.style.display = "none"; cur.style.opacity = 1; });
+  hit.addEventListener("click", ev => setDate(show(ev), true));
+}
+
 const $ = id => document.getElementById(id);
+let current;
 function render(start) {
-  const t = findTwin(normalHigh, start, 0.1);
+  current = start;
+  drawChart($("c-temp"), TEMP, start);
+  drawChart($("c-sun"), SUN, start);
+  const t = findTwin(highF, start, 0.1);
   $("t-twin").textContent = fmtLong(t.date);
   $("t-gap").textContent = describeGap(start, t.date);
   $("t-a-label").textContent = fmtLong(start);
@@ -187,7 +320,7 @@ function render(start) {
   $("t-b-label").textContent = fmtLong(t.date);
   $("t-b").textContent = `${t.value.toFixed(1)} °C normal high`;
 
-  const s = findTwin(sunsetLocalMinutes, start, 1);
+  const s = findTwin(sunF, start, 1);
   $("s-twin").textContent = fmtLong(s.date);
   $("s-gap").textContent = describeGap(start, s.date);
   $("s-a-label").textContent = fmtLong(start);
@@ -204,6 +337,8 @@ function setDate(d, push) {
 }
 input.addEventListener("change", () => input.value && setDate(parse(input.value), true));
 $("today").addEventListener("click", () => setDate(todayCph(), true));
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render(current), 150); });
 const q = new URLSearchParams(location.search).get("date");
 setDate(q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? parse(q) : todayCph(), false);
 </script>
