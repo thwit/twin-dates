@@ -21,7 +21,7 @@
   }
   main { max-width: 46rem; width: 100%; }
   h1 { font-weight: normal; font-size: 2.2rem; margin: 0 0 .25rem; letter-spacing: -.01em; }
-  .sub { color: var(--muted); margin: 0 0 2rem; }
+  .sub { color: var(--muted); margin: 0 0 2rem; max-width: 36rem; }
   label { color: var(--muted); font-size: .95rem; }
   input[type=date] {
     font: inherit; color: var(--ink); background: transparent;
@@ -38,9 +38,6 @@
   .kicker { font: 600 .75rem/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
   .twin { font-size: 2.1rem; line-height: 1.15; margin: .5rem 0 .25rem; }
   .gap { color: var(--muted); margin: 0 0 1rem; }
-  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
-  td { padding: .3rem 0; border-bottom: 1px solid var(--line); }
-  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   .charts { margin-top: 2.75rem; }
   .chart { position: relative; margin-bottom: 2rem; }
   .chart h2 { font: 600 .75rem/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
@@ -60,18 +57,15 @@
          border-radius: 6px; padding: .4rem .6rem; font: 12.5px/1.45 system-ui, sans-serif; white-space: nowrap;
          box-shadow: 0 2px 10px rgba(0,0,0,.08); display: none; }
   .tip b { font-weight: 600; }
-  .hint { color: var(--muted); font-size: .85rem; margin: -.75rem 0 0; }
-  footer { margin-top: 3rem; color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-  footer p { margin: .4rem 0; }
 </style>
 </head>
 <body>
 <main>
   <h1>Twin dates</h1>
-  <p class="sub">Copenhagen. The next day that feels the same as this one, by temperature and by sunset.</p>
+  <p class="sub">This page shows two twin dates for Copenhagen. A twin date is the next date with the same sunset time or the same average maximum temperature as the start date.</p>
 
   <div>
-    <label for="d">Starting date</label>
+    <label for="d">Start date</label>
     <input type="date" id="d">
     <button id="today" type="button">today</button>
   </div>
@@ -81,36 +75,19 @@
       <div class="kicker">Twin temperature date</div>
       <div class="twin" id="t-twin">–</div>
       <p class="gap" id="t-gap"></p>
-      <table>
-        <tr><td id="t-a-label">Starting date</td><td id="t-a"></td></tr>
-        <tr><td id="t-b-label">Twin date</td><td id="t-b"></td></tr>
-      </table>
     </section>
     <section class="card sun">
       <div class="kicker">Twin sunset date</div>
       <div class="twin" id="s-twin">–</div>
       <p class="gap" id="s-gap"></p>
-      <table>
-        <tr><td id="s-a-label">Starting date</td><td id="s-a"></td></tr>
-        <tr><td id="s-b-label">Twin date</td><td id="s-b"></td></tr>
-      </table>
     </section>
   </div>
 
   <div class="charts">
     <div class="chart temp-c"><h2>Normal daily high, °C</h2><svg id="c-temp" role="img" aria-label="Normal daily high temperature over two years"></svg><div class="tip"></div></div>
     <div class="chart sun-c"><h2>Sunset, local clock time</h2><svg id="c-sun" role="img" aria-label="Sunset time over two years"></svg><div class="tip"></div></div>
-    <p class="hint">Hover a chart to see any date and its twin. Click to make it the starting date.</p>
   </div>
 
-  <footer>
-    <p><strong>How it works.</strong> Over a year, the normal daily high and the sunset time each rise and fall once.
-      The twin date is the next date when the value returns to where it started, after first moving away from it.</p>
-    <p><strong>Temperature:</strong> mean daily maximum at Copenhagen Airport (Kastrup), DMI normals 1991–2020,
-      with a smooth curve through the monthly values. This is climate, not a forecast.</p>
-    <p><strong>Sunset:</strong> calculated with the NOAA solar equations for 55.676° N, 12.568° E, shown in local clock time
-      (CET or CEST, so daylight saving time counts).</p>
-  </footer>
 </main>
 
 <script>
@@ -195,13 +172,6 @@ function findTwin(f, start, tol, dir = 1) {
     }
   }
   return null;
-}
-
-function describeGap(start, twin) {
-  const days = Math.round((twin - start) / DAY);
-  const months = days / 30.44;
-  const rough = months >= 1.5 ? `about ${Math.round(months)} months` : `${Math.round(days / 7)} weeks`;
-  return `${days} days from the starting date (${rough})`;
 }
 
 const memo = f => { const m = new Map(); return d => { const k = d.getTime(); let v = m.get(k); if (v === undefined) m.set(k, v = f(d)); return v; }; };
@@ -323,19 +293,11 @@ function render(start) {
   drawChart($("c-sun"), SUN, start);
   const t = findTwin(highF, start, 0.1);
   $("t-twin").textContent = fmtLong(t.date);
-  $("t-gap").textContent = describeGap(start, t.date);
-  $("t-a-label").textContent = fmtLong(start);
-  $("t-a").textContent = `${t.v0.toFixed(1)} °C normal high`;
-  $("t-b-label").textContent = fmtLong(t.date);
-  $("t-b").textContent = `${t.value.toFixed(1)} °C normal high`;
+  $("t-gap").textContent = `${t.v0.toFixed(1)} °C`;
 
   const s = findTwin(sunF, start, 1);
   $("s-twin").textContent = fmtLong(s.date);
-  $("s-gap").textContent = describeGap(start, s.date);
-  $("s-a-label").textContent = fmtLong(start);
-  $("s-a").textContent = `sunset ${fmtClock(s.v0)}`;
-  $("s-b-label").textContent = fmtLong(s.date);
-  $("s-b").textContent = `sunset ${fmtClock(s.value)}`;
+  $("s-gap").textContent = fmtClock(s.v0);
 }
 
 const input = $("d");
